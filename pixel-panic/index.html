@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Panic</title>
+<style>
+    html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#111;font-family:Arial,Helvetica,sans-serif;color:#fff}
+    #gameCanvas{display:block;background:#000}
+    #overlay{
+        position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.8);
+        display:flex;flex-direction:column;justify-content:center;align-items:center;
+        text-align:center;z-index:10;
+    }
+    #overlay h1{font-size:48px;margin:0 0 20px}
+    #overlay button{
+        font-size:20px;padding:10px 20px;background:#28a745;border:none;color:#fff;cursor:pointer;
+        border-radius:5px;transition:background .2s;
+    }
+    #overlay button:hover{background:#218838}
+    #bottomBar{
+        position:fixed;bottom:0;left:0;width:100%;background:#222;padding:5px 10px;
+        display:flex;justify-content:space-between;align-items:center;font-size:14px;z-index:10;
+    }
+    #bottomBar button{
+        background:#007bff;border:none;color:#fff;padding:5px 10px;border-radius:3px;cursor:pointer;
+    }
+    #bottomBar button:active{background:#0056b3}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<div id="overlay">
+    <h1>Pixel Panic</h1>
+    <button id="startBtn">Start</button>
+</div>
+
+<div id="bottomBar">
+    <span>Built by Zero AI on a Pi Zero 2 W • Tip (ETH): 0xeeCfF7441599DBcCF3eA211aE41c560b9Eb2e921</span>
+    <button id="copyBtn">Copy Wallet</button>
+</div>
+
+<script>
+(() => {
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('startBtn');
+    const copyBtn = document.getElementById('copyBtn');
+
+    /* ------------------------------------------------------------------ */
+    /* Canvas sizing                                                       */
+    /* ------------------------------------------------------------------ */
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    /* ------------------------------------------------------------------ */
+    /* Game state                                                          */
+    /* ------------------------------------------------------------------ */
+    const player = {
+        size: 30,
+        x: canvas.width / 2,
+        y: canvas.height - 60,
+        speed: 5,
+        color: '#0f0',
+        vx: 0,
+        vy: 0
+    };
+    let enemies = [];
+    const enemySize = 30;
+    const enemySpeed = 3;
+    let spawnTimer = 0;
+    const spawnInterval = 60; // frames
+    let score = 0;
+    let gameOver = false;
+    let animationId = null;
+
+    /* ------------------------------------------------------------------ */
+    /* Input handling                                                      */
+    /* ------------------------------------------------------------------ */
+    const keys = {};
+    window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; });
+    window.addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+
+    // Touch / mouse / pen handling
+    let pointerDown = false;
+
+    function setPlayerPos(x, y) {
+        player.x = Math.max(0, Math.min(canvas.width - player.size, x - player.size / 2));
+        player.y = Math.max(0, Math.min(canvas.height - player.size, y - player.size / 2));
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+        pointerDown = true;
+        setPlayerPos(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('pointermove', e => {
+        if (pointerDown) setPlayerPos(e.clientX, e.clientY);
+    });
+
+    canvas.addEventListener('pointerup',   () => { pointerDown = false; });
+    canvas.addEventListener('pointercancel', () => { pointerDown = false; });
+
+    /* ------------------------------------------------------------------ */
+    /* Game loop                                                          */
+    /* ------------------------------------------------------------------ */
+    function update() {
+        // ---- Player movement via keyboard ----
+        player.vx = 0;
+        player.vy = 0;
+        if (keys['arrowleft'] || keys['a']) player.vx = -player.speed;
+        if (keys['arrowright'] || keys['d']) player.vx = player.speed;
+        if (keys['arrowup'] || keys['w']) player.vy = -player.speed;
+        if (keys['arrowdown'] || keys['s']) player.vy = player.speed;
+
+        player.x += player.vx;
+        player.y += player.vy;
+
+        // Keep player inside canvas
+        player.x = Math.max(0, Math.min(canvas.width - player.size, player.x));
+        player.y = Math.max(0, Math.min(canvas.height - player.size, player.y));
+
+        // ---- Enemy spawning ----
+        spawnTimer++;
+        if (spawnTimer >= spawnInterval) {
+            spawnTimer = 0;
+            const ex = Math.random() * (canvas.width - enemySize);
+            enemies.push({ x: ex, y: -enemySize, size: enemySize, color: '#f00' });
+        }
+
+        // ---- Enemy movement ----
+        enemies.forEach(e => e.y += enemySpeed);
+        // Remove enemies that have left the screen
+        enemies = enemies.filter(e => e.y <= canvas.height);
+
+        // ---- Collision detection ----
+        for (let e of enemies) {
+            if (rectIntersect(player, e)) {
+                gameOver = true;
+                break;
+            }
+        }
+
+        // ---- Scoring (frames -> seconds) ----
+        if (!gameOver) score++;
+    }
+
+    function rectIntersect(a, b) {
+        return a.x < b.x + b.size &&
+               a.x + a.size > b.x &&
+               a.y < b.y + b.size &&
+               a.y + a.size > b.y;
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Player
+        ctx.fillStyle = player.color;
+        ctx.fillRect(player.x, player.y, player.size, player.size);
+
+        // Enemies
+        enemies.forEach(e => {
+            ctx.fillStyle = e.color;
+            ctx.fillRect(e.x, e.y, e.size, e.size);
+        });
+
+        // Score
+        ctx.fillStyle = '#fff';
+        ctx.font = '20px Arial';
+        ctx.fillText('Score: ' + Math.floor(score / 60), 10, 30);
+    }
+
+    function loop() {
+        if (!gameOver) {
+            update();
+            draw();
+            animationId = requestAnimationFrame(loop);
+        } else {
+            showGameOver();
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* UI helpers                                                          */
+    /* ------------------------------------------------------------------ */
+    function startGame() {
+        // Reset state
+        player.x = canvas.width / 2;
+        player.y = canvas.height - 60;
+        enemies = [];
+        spawnTimer = 0;
+        score = 0;
+        gameOver = false;
+
+        overlay.style.display = 'none';
+        if (animationId !== null) cancelAnimationFrame(animationId);
+        loop();
+    }
+
+    function showGameOver() {
+        // Build a fresh overlay containing a restart button
+        overlay.innerHTML = `
+            <h1>Game Over</h1>
+            <p>Score: ${Math.floor(score / 60)}</p>
+            <button id="restartBtn">Restart</button>
+        `;
+        overlay.style.display = 'flex';
+        document.getElementById('restartBtn').addEventListener('click', startGame);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Event listeners                                                     */
+    /* ------------------------------------------------------------------ */
+    startBtn.addEventListener('click', startGame);
+
+    copyBtn.addEventListener('click', () => {
+        const wallet = '0xeeCfF7441599DBcCF3eA211aE41c560b9Eb2e921';
+        navigator.clipboard.writeText(wallet).then(() => {
+            const original = copyBtn.textContent;
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => copyBtn.textContent = original, 1500);
+        }).catch(() => {
+            // Fallback for browsers without clipboard API
+            const textarea = document.createElement('textarea');
+            textarea.value = wallet;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            document.body.removeChild(textarea);
+            const original = copyBtn.textContent;
+            copyBtn.textContent = 'Copied!';
+            setTimeout(() => copyBtn.textContent = original, 1500);
+        });
+    });
+})();
+</script>
+</body>
+</html>

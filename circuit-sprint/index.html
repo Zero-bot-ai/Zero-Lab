@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Circuit Sprint</title>
+<style>
+    html,body{margin:0;height:100%;overflow:hidden;background:#111;color:#eee;font-family:Arial,Helvetica,sans-serif}
+    #gameCanvas{background:#222;display:block;margin:0 auto;touch-action:none}
+    #overlay{
+        position:absolute;top:0;left:0;width:100%;height:100%;
+        background:rgba(0,0,0,0.85);display:flex;flex-direction:column;
+        align-items:center;justify-content:center;z-index:10;color:#fff;
+    }
+    #overlay button{padding:10px 20px;font-size:1.2rem;cursor:pointer}
+    #topBar,#bottomBar{
+        position:absolute;left:0;width:100%;padding:5px 10px;
+        background:#111;display:flex;justify-content:space-between;align-items:center;
+        font-size:14px;z-index:5;color:#ccc;
+    }
+    #topBar{top:0}
+    #bottomBar{bottom:0}
+    #copyBtn{background:#333;color:#fff;border:none;padding:5px 10px;cursor:pointer}
+    #palette{display:flex;gap:5px}
+    .tileBtn{
+        width:30px;height:30px;background:#444;display:flex;align-items:center;justify-content:center;
+        cursor:pointer;border:2px solid #666;color:#fff;font-size:12px;
+        user-select:none;
+    }
+    .tileBtn.sel{border-color:#ff0}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<div id="overlay">
+    <h1>Circuit Sprint</h1>
+    <button id="startBtn">Start</button>
+</div>
+
+<div id="topBar">
+    <div>Score: <span id="score">0</span></div>
+    <div>Lives: <span id="lives">3</span></div>
+    <div>Time: <span id="timer">0</span>s</div>
+    <div>Level: <span id="level">1</span></div>
+</div>
+
+<div id="bottomBar">
+    <div id="palette">
+        <div class="tileBtn sel" data-type="straight">─</div>
+        <div class="tileBtn" data-type="elbow">└</div>
+    </div>
+    <button id="copyBtn">Copy Wallet</button>
+</div>
+
+<script>
+/* ==================== Game Config ==================== */
+const LEVELS = [
+    {cols:8, rows:6, time:60, electrons:20, obstacles:[]},
+    {cols:10, rows:8, time:55, electrons:25, obstacles:[[2,2],[5,4]]},
+    {cols:12, rows:10, time:50, electrons:30, obstacles:[[3,3],[6,5],[9,2]]}
+];
+const CELL_SIZE = 50;
+const ELECTRON_SPEED = 250; // ms per cell
+const SPAWN_INTERVAL = 800; // ms
+const START_LIVES = 3;
+const POINTS_PER_ELECTRON = 10;
+const BONUS_NO_LOSS = 100;
+
+/* ==================== Globals ==================== */
+let canvas, ctx;
+let curLevel = 0;
+let grid = [];               // 2D array of cells {type, rot}
+let cursor = {x:0, y:0};
+let selectedTile = 'straight';
+let score = 0, lives = START_LIVES, timeLeft = 0;
+let timerId = null, spawnId = null;
+let electrons = [];          // {x,y,dir,timer}
+let levelStartTime = 0;
+let gameRunning = false;
+let lastFrame = null;
+
+/* ==================== Init ==================== */
+function init(){
+    canvas = document.getElementById('gameCanvas');
+    ctx = canvas.getContext('2d');
+
+    // keyboard
+    window.addEventListener('keydown',handleKey);
+
+    // mouse
+    canvas.addEventListener('mousedown',handleMouse);
+    canvas.addEventListener('contextmenu',e=>e.preventDefault());
+
+    // touch (mobile)
+    canvas.addEventListener('touchstart',handleTouch, {passive:false});
+
+    // UI
+    document.getElementById('startBtn').addEventListener('click',startGame);
+    document.getElementById('copyBtn').addEventListener('click',()=>{navigator.clipboard.writeText('0xeeCfF7441599DBcCF3eA211aE41c560b9Eb2e921');});
+    document.querySelectorAll('.tileBtn').forEach(btn=>{
+        btn.addEventListener('click',()=>{selectTile(btn.dataset.type,btn);});
+    });
+
+    resizeCanvas();
+    window.addEventListener('resize',resizeCanvas);
+}
+function resizeCanvas(){
+    const lvl = LEVELS[curLevel];
+    canvas.width = lvl.cols * CELL_SIZE;
+    canvas.height = lvl.rows * CELL_SIZE;
+}
+
+/* ==================== Tile Selection ==================== */
+function selectTile(type, btn){
+    selectedTile = type;
+    document.querySelectorAll('.tileBtn').forEach(b=>b.classList.remove('sel'));
+    btn.classList.add('sel');
+}
+
+/* ==================== UI ==================== */
+function updateUI(){
+    document.getElementById('score').textContent = score;
+    document.getElementById('lives').textContent = lives;
+    document.getElementById('timer').textContent = timeLeft;
+    document.getElementById('level').textContent = curLevel+1;
+}
+
+/* ==================== Game Flow ==================== */
+function startGame(){
+    document.getElementById('overlay').style.display='none';
+    curLevel = 0;
+    score = 0;
+    lives = START_LIVES;
+    updateUI();
+    loadLevel(curLevel);
+    gameRunning = true;
+    lastFrame = null;
+    requestAnimationFrame(gameLoop);
+}
+function loadLevel(l){
+    const lvl = LEVELS[l];
+    // initialise empty grid
+    grid = Array.from({length:lvl.rows},()=>Array.from({length:lvl.cols},()=>null));
+    // obstacles
+    lvl.obstacles.forEach(([x,y])=>{grid[y][x] = {type:'obstacle'};});
+    cursor.x = 0; cursor.y = 0;
+    timeLeft = lvl.time;
+    electrons = [];
+
+    clearInterval(timerId);
+    timerId = setInterval(()=>{
+        timeLeft--;
+        if(timeLeft <= 0) endLevel();
+        updateUI();
+    },1000);
+
+    clearInterval(spawnId);
+    if(lvl.electrons>0){
+        spawnId = setInterval(spawnElectron, SPAWN_INTERVAL);
+    }
+    levelStartTime = Date.now();
+    updateUI();
+}
+function endLevel(){
+    clearInterval(timerId);
+    clearInterval(spawnId);
+    // bonus for finishing without losing a life
+    if(lives === START_LIVES) score += BONUS_NO_LOSS;
+
+    if(curLevel+1 < LEVELS.length){
+        curLevel++;
+        loadLevel(curLevel);
+        updateUI();
+    }else{
+        gameOver();
+    }
+}
+function gameOver(){
+    gameRunning = false;
+    clearInterval(timerId);
+    clearInterval(spawnId);
+    const overlay = document.getElementById('overlay');
+    overlay.innerHTML = '<h1>Game Over</h1><p>Score: '+score+'</p><button id="resetBtn">Play Again</button>';
+    overlay.style.display = 'flex';
+    document.getElementById('resetBtn').addEventListener('click',()=>{
+        overlay.innerHTML = '<h1>Circuit Sprint</h1><button id="startBtn">Start</button>';
+        document.getElementById('startBtn').addEventListener('click',startGame);
+    });
+}
+
+/* ==================== Input ==================== */
+function handleKey(e){
+    if(!gameRunning) return;
+    const lvl = LEVELS[curLevel];
+    switch(e.key){
+        case 'ArrowUp':    if(cursor.y>0) cursor.y--; break;
+        case 'ArrowDown':  if(cursor.y<lvl.rows-1) cursor.y++; break;
+        case 'ArrowLeft':  if(cursor.x>0) cursor.x--; break;
+        case 'ArrowRight': if(cursor.x<lvl.cols-1) cursor.x++; break;
+        case ' ':          placeTile(); break;
+        case 'r':
+        case 'R':          rotate
