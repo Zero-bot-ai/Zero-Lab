@@ -1,294 +1,234 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<title>Time Bender</title>
-<style>
-  html,body{margin:0;padding:0;height:100%;font-family:sans-serif;overflow:hidden;background:#222;color:#fff}
-  #gameCanvas{background:#ddd;display:block;margin:auto}
-  .overlay{
-    position:absolute;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.85);
-    display:flex;flex-direction:column;justify-content:center;align-items:center;
-    color:#fff;z-index:10;
-  }
-  .overlay.hidden{display:none}
-  .btn{background:#0a84ff;padding:10px 20px;border:none;border-radius:5px;color:#fff;font-size:1rem;cursor:pointer;margin-top:1rem}
-  .bottom-bar{
-    position:fixed;bottom:0;left:0;width:100%;background:#111;padding:5px 10px;
-    font-size:0.8rem;display:flex;justify-content:space-between;align-items:center;
-    color:#ccc;z-index:5;
-  }
-  .copyBtn{background:#0a84ff;border:none;color:#fff;padding:3px 6px;border-radius:3px;cursor:pointer}
-  /* Mobile controls */
-  .touch-controls{
-    position:fixed;bottom:40px;left:50%;transform:translateX(-50%);
-    display:flex;gap:10px;z-index:5;
-  }
-  .touch-controls button{
-    width:50px;height:50px;background:#0a84ff;color:#fff;border:none;border-radius:5px;font-size:1.2rem;
-  }
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Time Bender</title>
+    <style>
+        html, body {
+            margin:0;
+            padding:0;
+            height:100%;
+            overflow:hidden;
+            background:#000;
+            touch-action:none;               /* Prevent double‑tap zoom on mobile */
+        }
+        canvas{
+            display:block;
+        }
+        #overlay{
+            position:absolute;
+            top:0; left:0;
+            width:100%; height:100%;
+            background:rgba(0,0,0,0.85);
+            color:#fff;
+            font-family:Arial,Helvetica,sans-serif;
+            display:flex;
+            flex-direction:column;
+            justify-content:center;
+            align-items:center;
+            gap:20px;
+            z-index:10;
+        }
+        #overlay button{
+            padding:12px 24px;
+            font-size:1rem;
+            cursor:pointer;
+            border:none;
+            border-radius:4px;
+            background:#28a745;
+            color:#fff;
+        }
+        #bottom-bar{
+            position:absolute;
+            bottom:0; left:0;
+            width:100%;
+            background:rgba(0,0,0,0.8);
+            color:#fff;
+            text-align:center;
+            padding:5px 0;
+            font-family:Arial,Helvetica,sans-serif;
+            font-size:0.85rem;
+            z-index:5;
+        }
+    </style>
 </head>
 <body>
-<canvas id="gameCanvas" width="400" height="400"></canvas>
+    <div id="overlay">
+        <h1>Time Bender</h1>
+        <button id="start">Start</button>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+    <div id="bottom-bar">
+        Built by Zero AI on a Pi Zero 2 W • Tip (ETH): 0xeeCfF7441599DBcCF3eA211aE41c560b9Eb2e921
+    </div>
 
-<div id="startOverlay" class="overlay">
-  <h1>Time Bender</h1>
-  <button id="startBtn" class="btn">Start</button>
-</div>
+    <script>
+        /* ---------- Canvas & Resize ---------- */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
 
-<div id="gameOverOverlay" class="overlay hidden">
-  <h1>Game Over</h1>
-  <button id="resetBtn" class="btn">Reset</button>
-</div>
-
-<div id="winOverlay" class="overlay hidden">
-  <h1>You Win!</h1>
-  <button id="restartBtn" class="btn">Play Again</button>
-</div>
-
-<div class="bottom-bar">
-  Built by Zero AI on a Pi Zero 2 W • Tip (ETH): 
-  <span id="ethAddr">0xeeCfF7441599DBcCF3eA211aE41c560b9Eb2e921</span>
-  <button id="copyWallet" class="copyBtn">Copy Wallet</button>
-</div>
-
-<div class="touch-controls">
-  <button id="upBtn">▲</button>
-  <button id="leftBtn">◀</button>
-  <button id="downBtn">▼</button>
-  <button id="rightBtn">▶</button>
-  <button id="timeBtn">⏱</button>
-</div>
-
-<script>
-(() => {
-  // ---------- Canvas ----------
-  const canvas = document.getElementById('gameCanvas');
-  const ctx = canvas.getContext('2d');
-  const TILE = 40;               // 10x10 tiles => 400px canvas
-  const COLS = 10, ROWS = 10;
-
-  // ---------- UI ----------
-  const startOverlay = document.getElementById('startOverlay');
-  const startBtn = document.getElementById('startBtn');
-  const gameOverOverlay = document.getElementById('gameOverOverlay');
-  const resetBtn = document.getElementById('resetBtn');
-  const winOverlay = document.getElementById('winOverlay');
-  const restartBtn = document.getElementById('restartBtn');
-  const copyBtn = document.getElementById('copyWallet');
-  const ethAddr = document.getElementById('ethAddr').innerText;
-
-  copyBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(ethAddr);
-      copyBtn.textContent = 'Copied!';
-      setTimeout(() => copyBtn.textContent = 'Copy Wallet', 1500);
-    } catch (e) {
-      alert('Copy failed');
-    }
-  });
-
-  // ---------- Levels ----------
-  const levels = [
-    {
-      grid:[
-        [1,1,1,1,1,1,1,1,1,1],
-        [1,0,0,0,0,0,0,0,2,1],
-        [1,0,1,1,1,0,1,0,1,1],
-        [1,0,1,0,0,0,1,0,0,1],
-        [1,0,1,0,1,0,1,1,0,1],
-        [1,0,0,0,1,0,0,0,0,1],
-        [1,1,1,0,1,1,1,1,0,1],
-        [1,0,0,0,0,0,0,1,0,1],
-        [1,0,1,1,1,1,0,0,0,1],
-        [1,1,1,1,1,1,1,1,1,1]
-      ],
-      timeLimit:60
-    },
-    {
-      grid:[
-        [1,1,1,1,1,1,1,1,1,1],
-        [1,0,0,0,0,0,0,0,2,1],
-        [1,0,1,1,1,1,1,0,1,1],
-        [1,0,1,0,0,0,1,0,0,1],
-        [1,0,1,0,1,0,1,1,0,1],
-        [1,0,0,0,1,0,0,0,0,1],
-        [1,1,1,0,1,1,1,1,0,1],
-        [1,0,0,0,0,0,0,1,0,1],
-        [1,0,1,1,1,1,0,0,0,1],
-        [1,1,1,1,1,1,1,1,1,1]
-      ],
-      timeLimit:45
-    }
-    // Additional levels could be added here.
-  ];
-
-  // ---------- Game State ----------
-  let currentLevelIdx = 0;
-  let player = {x:1, y:1};
-  let past = [];   // stack of previous positions for rewind
-  let future = []; // stack for fast‑forward
-  let rewinding = false;
-  let fastForwarding = false;
-  let timer = 0;
-  let timerInterval = null;
-  let gameRunning = false;
-
-  // ---------- Helpers ----------
-  const currentLevel = () => levels[currentLevelIdx];
-
-  const initLevel = () => {
-    const lvl = currentLevel();
-    player = {x:1, y:1};
-    past = [];
-    future = [];
-    rewinding = false;
-    fastForwarding = false;
-    timer = lvl.timeLimit;
-    document.title = `Time Bender - Level ${currentLevelIdx + 1}`;
-    clearInterval(timerInterval);
-    timerInterval = setInterval(() => {
-      timer--;
-      if (timer <= 0) {
-        clearInterval(timerInterval);
-        gameOver();
-      }
-    }, 1000);
-  };
-
-  const advanceLevel = () => {
-    clearInterval(timerInterval);
-    currentLevelIdx++;
-    if (currentLevelIdx >= levels.length) {
-      winOverlay.classList.remove('hidden');
-      gameRunning = false;
-      return;
-    }
-    initLevel();
-  };
-
-  const checkGoal = () => {
-    if (currentLevel().grid[player.y][player.x] === 2) {
-      advanceLevel();
-    }
-  };
-
-  const move = (dx, dy) => {
-    if (rewinding || fastForwarding) return; // disallow normal moves while time‑travel
-    const nx = player.x + dx;
-    const ny = player.y + dy;
-    if (nx < 0 || ny < 0 || nx >= COLS || ny >= ROWS) return;
-    if (currentLevel().grid[ny][nx] === 1) return; // wall
-    past.push({x: player.x, y: player.y}); // record current before moving
-    future = []; // new branch – discard redo history
-    player.x = nx;
-    player.y = ny;
-    checkGoal();
-  };
-
-  const gameOver = () => {
-    gameOverOverlay.classList.remove('hidden');
-    gameRunning = false;
-  };
-
-  const resetGame = () => {
-    currentLevelIdx = 0;
-    initLevel();
-    gameOverOverlay.classList.add('hidden');
-    winOverlay.classList.add('hidden');
-    startOverlay.classList.add('hidden');
-    gameRunning = true;
-    requestAnimationFrame(loop);
-  };
-
-  // ---------- Input ----------
-  // Keyboard
-  window.addEventListener('keydown', e => {
-    if (!gameRunning) return;
-    if (e.repeat) return;
-    switch (e.key) {
-      case 'ArrowUp':    move(0, -1); break;
-      case 'ArrowDown':  move(0,  1); break;
-      case 'ArrowLeft':  move(-1, 0); break;
-      case 'ArrowRight': move( 1, 0); break;
-      case ' ': // Space toggles rewind / fast‑forward
-        if (!rewinding && past.length) {
-          rewinding = true;
-        } else if (!fastForwarding && future.length) {
-          fastForwarding = true;
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            // keep player at bottom centre after resize
+            player.x = Math.min(player.x, canvas.width - player.width);
+            player.y = canvas.height - 50;
         }
-        e.preventDefault();
-        break;
-    }
-  });
-  window.addEventListener('keyup', e => {
-    if (!gameRunning) return;
-    if (e.key === ' ') {
-      rewinding = false;
-      fastForwarding = false;
-    }
-  });
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
 
-  // Touch controls
-  const upBtn = document.getElementById('upBtn');
-  const downBtn = document.getElementById('downBtn');
-  const leftBtn = document.getElementById('leftBtn');
-  const rightBtn = document.getElementById('rightBtn');
-  const timeBtn = document.getElementById('timeBtn');
+        /* ---------- UI ---------- */
+        const overlay   = document.getElementById('overlay');
+        const startBtn  = document.getElementById('start');
 
-  upBtn.addEventListener('click', () => move(0, -1));
-  downBtn.addEventListener('click', () => move(0, 1));
-  leftBtn.addEventListener('click', () => move(-1, 0));
-  rightBtn.addEventListener('click', () => move(1, 0));
-  timeBtn.addEventListener('touchstart', e => {
-    // Touch‑start begins rewind if possible, otherwise fast‑forward
-    if (past.length) rewinding = true;
-    else if (future.length) fastForwarding = true;
-    e.preventDefault();
-  });
-  timeBtn.addEventListener('touchend', () => {
-    rewinding = false;
-    fastForwarding = false;
-  });
+        /* ---------- Game State ---------- */
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 50,
+            width: 30,
+            height: 30,
+            speed: 5
+        };
 
-  // ---------- UI Buttons ----------
-  startBtn.addEventListener('click', () => {
-    startOverlay.classList.add('hidden');
-    resetGame(); // start the first level
-  });
+        let enemies = [];
+        let score = 0;
+        let gameRunning = false;
 
-  resetBtn.addEventListener('click', () => {
-    resetGame();
-  });
+        /* ---------- Input (Keyboard + Touch) ---------- */
+        const keys = {};
 
-  restartBtn.addEventListener('click', () => {
-    winOverlay.classList.add('hidden');
-    resetGame();
-  });
+        window.addEventListener('keydown', e => { keys[e.key] = true; });
+        window.addEventListener('keyup',   e => { keys[e.key] = false; });
 
-  // ---------- Game Loop ----------
-  const draw = () => {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const lvl = currentLevel().grid;
-    for (let y = 0; y < ROWS; y++) {
-      for (let x = 0; x < COLS; x++) {
-        const cell = lvl[y][x];
-        if (cell === 1) ctx.fillStyle = '#555';        // wall
-        else if (cell === 2) ctx.fillStyle = '#2ecc71'; // goal
-        else ctx.fillStyle = '#fff';                    // empty
-        ctx.fillRect(x * TILE, y * TILE, TILE, TILE);
-        ctx.strokeStyle = '#333';
-        ctx.strokeRect(x * TILE, y * TILE, TILE, TILE);
-      }
-    }
-    // player
-    ctx.fillStyle = '#0a84ff';
-    ctx.fillRect(player.x * TILE, player.y * TILE, TILE, TILE);
+        // Touch handling – press left side → move left, right side → move right
+        let touchActive = false;
+        let touchSide = null; // 'left' or 'right'
 
-    // timer display (top‑left)
-    ctx.fillStyle = '#000';
-    ctx.font = '16px sans-serif';
-    ctx.fillText(`Time: ${timer}s`, 10, 20);
-    // level display
-    ctx.fillText(`Level
+        function handleTouchStart(e){
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            const x = touch.clientX - rect.left;
+            touchSide = (x < canvas.width/2) ? 'left' : 'right';
+            touchActive = true;
+            // emulate keyboard keys for the game loop
+            keys['ArrowLeft'] = touchSide === 'left';
+            keys['ArrowRight']= touchSide === 'right';
+        }
+        function handleTouchEnd(){
+            touchActive = false;
+            touchSide = null;
+            keys['ArrowLeft'] = false;
+            keys['ArrowRight'] = false;
+        }
+        canvas.addEventListener('touchstart', handleTouchStart, {passive:false});
+        canvas.addEventListener('touchmove', handleTouchStart, {passive:false});
+        canvas.addEventListener('touchend', handleTouchEnd);
+        canvas.addEventListener('touchcancel', handleTouchEnd);
+
+        /* ---------- Game Functions ---------- */
+        function startGame(){
+            overlay.style.display = 'none';
+            startBtn.textContent = 'Restart';
+            resetGame();
+            gameRunning = true;
+            requestAnimationFrame(gameLoop);
+        }
+
+        function resetGame(){
+            score = 0;
+            enemies = [];
+            player.x = canvas.width/2;
+            player.y = canvas.height - 50;
+        }
+
+        function gameLoop(){
+            if (!gameRunning) return;
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function update(){
+            // Horizontal movement
+            const moveRight = keys['ArrowRight'] || keys['d'];
+            const moveLeft  = keys['ArrowLeft']  || keys['a'];
+            if (moveRight) player.x += player.speed;
+            if (moveLeft)  player.x -= player.speed;
+
+            // Keep inside canvas
+            if (player.x < 0) player.x = 0;
+            if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+
+            // Move enemies
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                e.y += 2; // constant fall speed
+                if (e.y > canvas.height) {
+                    enemies.splice(i, 1);
+                    score++;
+                } else if (checkCollision(player, e)) {
+                    gameOver();
+                    break;
+                }
+            }
+        }
+
+        function draw(){
+            ctx.clearRect(0,0,canvas.width,canvas.height);
+
+            // Player
+            ctx.fillStyle = 'deepskyblue';
+            ctx.fillRect(player.x, player.y, player.width, player.height);
+
+            // Enemies
+            ctx.fillStyle = 'orangered';
+            enemies.forEach(e => {
+                ctx.fillRect(e.x, e.y, e.width, e.height);
+            });
+
+            // Score
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px Arial';
+            ctx.fillText(`Score: ${score}`, 10, 30);
+        }
+
+        function checkCollision(a,b){
+            return a.x < b.x + b.width &&
+                   a.x + a.width > b.x &&
+                   a.y < b.y + b.height &&
+                   a.y + a.height > b.y;
+        }
+
+        function gameOver(){
+            gameRunning = false;
+            overlay.style.display = 'flex';
+            startBtn.textContent = 'Restart';
+        }
+
+        function spawnEnemy(){
+            if (gameRunning){
+                enemies.push({
+                    x: Math.random() * (canvas.width - 30),
+                    y: -30,
+                    width: 30,
+                    height: 30
+                });
+            }
+            // keep spawning regardless of pause – the check inside prevents growth when stopped
+            setTimeout(spawnEnemy, 1000);
+        }
+
+        /* ---------- Event Wiring ---------- */
+        startBtn.addEventListener('click', e => {
+            e.preventDefault();
+            startGame();
+        });
+
+        // Kick‑off enemy spawning loop
+        spawnEnemy();
+
+    </script>
+</body>
+</html>
